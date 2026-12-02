@@ -1,0 +1,29 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Job Queue with Dead-Letter Retry</title><link rel="stylesheet" href="theme.css"></head><body>
+<header><h1>Job Queue · Retries · Dead-Letter Queue</h1><span class="sub">At-least-once delivery, backoff, visibility timeout, redrive. Runs live in your browser.</span></header>
+<main><div class="panel"><div class="row">
+ <button id="add">+ 5 good jobs</button><button id="bad" class="dn">+ 3 always-failing jobs</button><button id="flaky" class="sec">+ 3 flaky jobs (fail once)</button><button id="crash" class="sec">+ 1 job that crashes its worker</button>
+ <label class="mut">workers <input id="conc" type="number" value="2" min="1" max="8" style="width:60px"></label><label class="mut">max attempts <input id="max" type="number" value="3" min="1" max="6" style="width:60px"></label></div></div>
+<div class="panel"><h2>Queue state</h2><div class="row" id="stats" style="font-size:18px"></div></div>
+<div class="cols2"><div class="panel"><h2>Jobs in flight</h2><table id="jobs"><thead><tr><th>Job</th><th>State</th><th>Attempts</th><th>Next / error</th></tr></thead><tbody></tbody></table></div>
+<div class="panel"><h2>Dead-letter queue</h2><table id="dlq"><thead><tr><th>Job</th><th>Attempts</th><th>Last error</th><th></th></tr></thead><tbody></tbody></table></div></div>
+<div class="panel"><h2>Event log</h2><pre id="log" style="max-height:240px"></pre></div>
+<p class="mut">Backoff = 500ms × 2^(attempt-1). Visibility timeout 4s: a crashed worker's job becomes visible again and is retried. Source: <a href="https://github.com/princ09/job-queue-dead-letter">github.com/princ09/job-queue-dead-letter</a></p></main>
+<script type="module">
+import { JobQueue, Worker } from './queue.js';
+const $=id=>document.getElementById(id); const q=new JobQueue({maxAttempts:3,visibilityMs:4000,backoffBase:500}); const seen=new Set();
+const w=new Worker(q,async(job)=>{ const p=job.payload; await new Promise(r=>setTimeout(r,500+Math.random()*700));
+ if(p.kind==='bad') throw new Error('permanent failure (e.g. 422 from upstream)');
+ if(p.kind==='flaky'&&job.attempts<2) throw new Error('transient failure (e.g. timeout)');
+ if(p.kind==='crash'&&job.attempts<2){ await new Promise(()=>{}); } /* never settles: simulates a dead worker, no ack/nack */ },{concurrency:2,pollMs:100,name:'w'}).start();
+let n=0; const add=(kind,c)=>{for(let i=0;i<c;i++)q.enqueue({kind,n:++n});};
+$('add').onclick=()=>add('good',5);$('bad').onclick=()=>add('bad',3);$('flaky').onclick=()=>add('flaky',3);$('crash').onclick=()=>add('crash',1);
+$('conc').onchange=()=>w.concurrency=+$('conc').value;$('max').onchange=()=>q.maxAttempts=+$('max').value;
+const esc=s=>String(s).replace(/[<>&]/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]));
+setInterval(()=>{ q.reserve&&0; const st=q.stats(); $('stats').innerHTML=`<span>ready <b>${st.ready}</b></span><span>delayed <b>${st.delayed}</b></span><span>active <b>${st.active}</b></span><span class="up">done <b>${st.done}</b></span><span class="dn">dead <b>${st.dead}</b></span>`;
+ q._reap(); const t=q.now();
+ $('jobs').tBodies[0].innerHTML=[...q.jobs.values()].slice(0,12).map(j=>`<tr><td>${j.id} <span class="mut">${esc(j.payload.kind)}</span></td><td>${j.state==='ready'&&j.availableAt>t?'backoff':j.state}</td><td>${j.attempts}/${j.maxAttempts}</td><td class="mut">${j.state==='ready'&&j.availableAt>t?`retry in ${j.availableAt-t}ms `:''}${esc(j.lastError||'')}</td></tr>`).join('');
+ $('dlq').tBodies[0].innerHTML=q.dlq.map(j=>`<tr><td>${j.id}</td><td>${j.attempts}</td><td class="mut">${esc(j.lastError)}</td><td><button class="sec" data-r="${j.id}">redrive</button></td></tr>`).join('');
+ $('log').textContent=q.log.slice(-40).reverse().map(e=>`${new Date(e.t).toISOString().slice(14,23)} ${e.type.padEnd(15)} ${e.id} #${e.attempts} ${esc(e.extra)}`).join('\n'); },250);
+$('dlq').onclick=e=>{const id=e.target.dataset?.r; if(id){ const j=q.dlq.find(x=>x.id===id); if(j) j.payload.kind='good'; q.redrive(id);} };
+add('good',3);add('flaky',2);add('bad',1);
+</script></body></html>
