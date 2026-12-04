@@ -2,7 +2,8 @@
 
 A small background-job system modelled on what SQS and RabbitMQ (with a dead-letter exchange) give you: at-least-once delivery, priorities, delayed jobs, visibility timeout, exponential backoff, a dead-letter queue and redrive.
 
-**Live demo:** https://princ09.github.io/job-queue-dead-letter/ (runs entirely in your browser)
+**Live demo:** https://princ09.github.io/job-queue-dead-letter/ (runs in your browser by default; switch "Engine" to use the real Node server)
+**Live API (Render free tier, cold start up to ~50 s, in-memory, shared by all visitors, resets on restart):** https://job-queue-dead-letter.onrender.com (`POST /jobs`, `GET /stats /jobs /dlq /log`, `POST /dlq/:id/redrive`)
 
 ## Semantics (tested, see `test/queue.test.js`)
 - `reserve` leases a job for `visibilityMs`. No `ack` before the lease expires means the worker is presumed dead and the job is retried.
